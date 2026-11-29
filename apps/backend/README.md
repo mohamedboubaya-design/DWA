@@ -50,8 +50,12 @@ pending_payment -> confirmed_held -> ready_for_pickup -> completed
         +-----------------+------------------+--> cancelled | expired
 ```
 
-A deposit gives a 4-hour hold, otherwise 2 hours. Expiring holds is done by
-`fn_expire_due_reservations()`, which the job worker will call.
+A deposit gives a 4-hour hold, otherwise 2 hours. Every 60 seconds the server
+calls `fn_expire_due_reservations()` (`src/reservations/expiry.ts`), which
+expires holds that ran out and gives their boxes back.
+
+Design and diagrams: `docs/architecture/reservations.md`.
+Test report: `docs/testing/reservations-test-report.md`.
 
 Errors come back as `{ "error": code, "message": text }`:
 
