@@ -36,7 +36,6 @@ stateDiagram-v2
 
     pending_payment --> expired: expiry sweep
     confirmed_held --> expired: expiry sweep
-    ready_for_pickup --> expired: allowed, not used yet
 
     completed --> [*]
     cancelled --> [*]
@@ -101,7 +100,13 @@ transaction is rolled back.
    `fn_expire_due_reservations`, which uses `SKIP LOCKED`, so running the
    API on two servers is safe. It can move to the job worker later without
    changing the function.
-5. **Error format.** `{ "error": code, "message": text }`, with the same
+5. **Ready reservations don't expire.** Once the pharmacist has prepared
+   the boxes (`ready_for_pickup`), the hold no longer runs out on its own:
+   the boxes stay aside until the patient collects them or the pharmacist
+   cancels from the inbox. This is the rule in both
+   `fn_expire_due_reservations` (database) and the frontend's mock, and
+   the API keeps it.
+6. **Error format.** `{ "error": code, "message": text }`, with the same
    codes as the frontend's `DbErrorCode`.
 
 ## Known gaps
@@ -111,9 +116,5 @@ transaction is rolled back.
   middleware (Backend 1) exists.
 - Completing a reservation does not ask for the pickup code yet. The
   frontend does not send it today.
-- A reservation in `ready_for_pickup` never expires: the trigger allows it,
-  but `fn_expire_due_reservations` only looks at `pending_payment` and
-  `confirmed_held`. The team should decide whether ready boxes are held
-  until pickup or expire too.
 - The pickup code uses `random()`, which is not cryptographically secure.
   `gen_random_bytes` from `pgcrypto` would be stronger (database migration).
