@@ -9,6 +9,7 @@ import type { Server } from "node:http";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { createApp } from "../src/app";
 import { createPool } from "../src/db";
+import { expireDueReservations } from "../src/reservations/expiry";
 
 const pool = createPool();
 let server: Server;
@@ -229,6 +230,28 @@ describe("reservation lifecycle", () => {
     const { body: created } = await reserve();
     const res = await api("PATCH", `/reservations/${created.id}`, { status: "completed" });
     assert.equal(res.status, 400);
+  });
+
+  test("holds that ran out expire and give their boxes back", async () => {
+    const { body: late } = await reserve({ quantity: 2 });
+    const { body: onTime } = await reserve();
+    await pool.query("UPDATE reservations SET hold_expires_at = now() - interval '1 minute' WHERE id = $1", [late.id]);
+
+    assert.equal(await expireDueReservations(pool), 1);
+
+    assert.equal((await api("GET", `/reservations/${late.id}`)).body.status, "expired");
+    assert.equal((await api("GET", `/reservations/${onTime.id}`)).body.status, "pending_payment");
+    assert.deepEqual(await stock(fx.batchSoon), { total_quantity: 3, reserved_quantity: 1 });
+  });
+
+  test("an expired reservation can no longer be picked up", async () => {
+    const { body: created } = await reserve();
+    await pool.query("UPDATE reservations SET hold_expires_at = now() - interval '1 minute' WHERE id = $1", [created.id]);
+    await expireDueReservations(pool);
+
+    const res = await api("POST", `/reservations/${created.id}/close`, { status: "completed" });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error, "illegal_transition");
   });
 
   test("unknown reservations are 404", async () => {
