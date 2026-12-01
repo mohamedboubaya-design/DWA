@@ -1,6 +1,8 @@
 import express from "express";
 import type { Pool } from "pg";
 import { ApiError, errorHandler } from "./errors";
+import { ratingsRouter } from "./ratings/ratings.routes";
+import { RatingService } from "./ratings/ratings.service";
 import { reservationsRouter } from "./reservations/reservations.routes";
 import { ReservationService } from "./reservations/reservations.service";
 
@@ -13,6 +15,7 @@ export function createApp(pool: Pool) {
   });
 
   app.use(reservationsRouter(new ReservationService(pool)));
+  app.use(ratingsRouter(new RatingService(pool)));
 
   app.use((req) => {
     throw new ApiError(404, "not_found", `No route for ${req.method} ${req.path}`);
