@@ -11,6 +11,11 @@ export type ErrorCode =
   | "insufficient_stock"
   | "expired_batch"
   | "illegal_transition"
+  // payments
+  | "not_payable"
+  | "already_paid"
+  | "bad_signature"
+  | "payment_provider_error"
   | "internal";
 
 export class ApiError extends Error {
