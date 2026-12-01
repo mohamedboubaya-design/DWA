@@ -11,6 +11,7 @@ export type ErrorCode =
   | "insufficient_stock"
   | "expired_batch"
   | "illegal_transition"
+  | "already_in_stock"
   | "internal";
 
 export class ApiError extends Error {
