@@ -27,9 +27,10 @@ It reads `DATABASE_URL` from the `.env` at the repo root. Other settings:
 npm test
 ```
 
-The tests are integration tests: they need a database with the migrations
+Most tests are integration tests: they need a database with the migrations
 applied (`npm run db:migrate` at the root). They create their own pharmacy,
-medicine and batches and delete them at the end.
+medicine and batches and delete them at the end. `test/chargily.test.ts` is
+unit tests only (no database, no network).
 
 ## Reservations
 
@@ -95,6 +96,9 @@ Chargily              -> POST /payments/webhook  -> payment 'paid' + reservation
   as `paid`, the reservation is not revived and the outcome is
   `paid_needs_refund` (refund by hand, then set the row to `refunded`).
 - Set the webhook URL in the Chargily dashboard to `<api>/payments/webhook`.
+
+Design and diagrams: `docs/architecture/payments.md`.
+Test report: `docs/testing/payments-test-report.md`.
 
 Payment errors: 409 `not_payable` (no deposit, hold over, not pending),
 409 `already_paid`, 403 `bad_signature`, 502 `payment_provider_error`,
