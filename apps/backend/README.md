@@ -19,6 +19,9 @@ It reads `DATABASE_URL` from the `.env` at the repo root. Other settings:
 | `DATABASE_SSL`      | on      | set to `false` for a local Postgres          |
 | `DATABASE_POOL_MAX` | 10      |                                              |
 | `WORKER_CONCURRENCY` | 2      | jobs one worker runs at the same time        |
+| `CHARGILY_SECRET_KEY` | none  | without it, payments use the demo page       |
+| `CHARGILY_MODE`     | test    | `live` only with live keys                   |
+| `FRONTEND_URL`      | http://localhost:3000 | where Chargily sends the patient back |
 
 ## Tests
 
@@ -26,9 +29,10 @@ It reads `DATABASE_URL` from the `.env` at the repo root. Other settings:
 npm test
 ```
 
-The tests are integration tests: they need a database with the migrations
+Most tests are integration tests: they need a database with the migrations
 applied (`npm run db:migrate` at the root). They create their own pharmacy,
-medicine and batches and delete them at the end.
+medicine and batches and delete them at the end. `test/chargily.test.ts` is
+unit tests only (no database, no network).
 
 ## Reservations
 
@@ -98,3 +102,58 @@ every day 09:00   -> scheduler queues 'refill_reminders' -> due reminders       
 
 Design: `docs/architecture/alerts-and-jobs.md`.
 Test report: `docs/testing/alerts-and-jobs-test-report.md`.
+
+## Payments (reservation deposit)
+
+A reservation made with `with_deposit: true` gets a 4-hour hold and waits in
+`pending_payment` until its 100 DZD deposit is paid through Chargily.
+
+| Method | Path                         | Body / notes                                                     |
+|--------|------------------------------|------------------------------------------------------------------|
+| POST   | `/payments/checkout`         | `reservation_id, phone` → `{ payment_id, checkout_url, mode }`   |
+| POST   | `/payments/webhook`          | called by Chargily, signed (`signature` header, HMAC-SHA256)    |
+| GET    | `/payments/:id`              | the payments row, for the page that waits for confirmation      |
+| POST   | `/payments/:id/demo-settle`  | `outcome: paid \| failed`; only without `CHARGILY_SECRET_KEY`   |
+
+```
+patient clicks "pay"  -> POST /payments/checkout -> payments row 'pending' -> Chargily page
+Chargily              -> POST /payments/webhook  -> payment 'paid' + reservation 'confirmed_held'
+```
+
+- The webhook is the only thing that marks a deposit paid. The browser coming
+  back on the success URL proves nothing.
+- The phone number must match the reservation's; otherwise the answer is 404.
+- A second click reuses the pending payment and the same Chargily page.
+- The webhook is idempotent: the payment row is locked and only a `pending`
+  payment changes, so a repeated delivery returns `duplicate` and does nothing.
+- If the money arrives after the hold ran out, the payment is still recorded
+  as `paid`, the reservation is not revived and the outcome is
+  `paid_needs_refund` (refund by hand, then set the row to `refunded`).
+- Set the webhook URL in the Chargily dashboard to `<api>/payments/webhook`.
+
+Design and diagrams: `docs/architecture/payments.md`.
+Test report: `docs/testing/payments-test-report.md`.
+
+Payment errors: 409 `not_payable` (no deposit, hold over, not pending),
+409 `already_paid`, 403 `bad_signature`, 502 `payment_provider_error`,
+503 when the webhook has no key.
+
+## Ratings
+
+Once a reservation is completed (the boxes were picked up), the patient can
+rate the pharmacy from 1 to 5 stars, with an optional comment.
+
+| Method | Path                         | Body / notes                                  |
+|--------|------------------------------|-----------------------------------------------|
+| POST   | `/reservations/:id/rating`   | `phone, rating (1-5), comment?` (500 chars)   |
+| GET    | `/reservations/:id/rating`   | `?phone=`                                      |
+| GET    | `/pharmacies/:id/ratings`    | `rating_avg, count, reviews` (20 latest comments) |
+
+- One rating per reservation, only after pickup. The database already
+  enforces both (`trg_check_rating_completed`, UNIQUE `reservation_id`) and
+  recomputes `pharmacies.rating_avg`; the API checks first to give clear errors.
+- The pharmacy and the patient come from the reservation, never from the request.
+- Public reviews show stars, comment and date, nothing about who wrote them.
+
+Design: `docs/architecture/ratings.md`.
+Test report: `docs/testing/ratings-test-report.md`.
