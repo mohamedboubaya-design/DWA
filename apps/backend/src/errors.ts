@@ -11,6 +11,10 @@ export type ErrorCode =
   | "insufficient_stock"
   | "expired_batch"
   | "illegal_transition"
+  | "already_answered"
+  | "forbidden"
+  | "too_large"
+  | "storage_error"
   | "internal";
 
 export class ApiError extends Error {
@@ -44,8 +48,23 @@ export function fromPostgres(err: unknown): ApiError | null {
     const match = RAISED.find(([prefix]) => message.startsWith(prefix));
     return match ? new ApiError(match[1], match[2], message) : null;
   }
+  if (code === "23514" && message.includes("referral_not_self")) {
+    return new ApiError(400, "validation_failed", "A pharmacy can't refer a patient to itself");
+  }
   // stock_quantity_check: the last guard if two holds slip past each other.
   if (code === "23514") return new ApiError(409, "insufficient_stock", message);
+  // two answers from the same pharmacy at the same moment: the second one lands here
+  if (code === "23505" && message.includes("uq_prescription_response_per_pharmacy")) {
+    return new ApiError(409, "already_answered", "This pharmacy has already answered");
+  }
+  return null;
+}
+
+/** Errors from express.json() itself: a body too big, or not JSON. */
+function fromBodyParser(err: unknown): ApiError | null {
+  const type = (err as { type?: string } | null)?.type;
+  if (type === "entity.too.large") return new ApiError(413, "too_large", "Request body is too large");
+  if (type === "entity.parse.failed") return new ApiError(400, "validation_failed", "Request body is not valid JSON");
   return null;
 }
 
@@ -55,7 +74,7 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
       ? err
       : err instanceof ZodError
         ? new ApiError(400, "validation_failed", err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "))
-        : fromPostgres(err);
+        : (fromBodyParser(err) ?? fromPostgres(err));
 
   if (apiError) {
     res.status(apiError.status).json({ error: apiError.code, message: apiError.message });
