@@ -4,13 +4,15 @@ import { ApiError, errorHandler } from "./errors";
 import { type PaymentProvider, providerFromEnv } from "./payments/chargily";
 import { chargilyWebhookRouter, paymentsRouter } from "./payments/payments.routes";
 import { PaymentService } from "./payments/payments.service";
-import { ratingsRouter } from "./ratings/ratings.routes";
-import { RatingService } from "./ratings/ratings.service";
+import { localFilesRouter, prescriptionsRouter, prescriptionUploadRouter } from "./prescriptions/prescriptions.routes";
+import { PrescriptionService } from "./prescriptions/prescriptions.service";
 import { reservationsRouter } from "./reservations/reservations.routes";
 import { ReservationService } from "./reservations/reservations.service";
+import { type ImageStore, imageStoreFromEnv, LocalImageStore } from "./storage/images";
 
 // the tests pass these; the real server takes them from .env
 export interface AppOptions {
+  imageStore?: ImageStore; // tests pass a temporary folder; otherwise Supabase or .uploads/
   paymentProvider?: PaymentProvider;
   chargilySecret?: string;
   frontendUrl?: string;
@@ -18,6 +20,11 @@ export interface AppOptions {
 
 export function createApp(pool: Pool, options: AppOptions = {}) {
   const app = express();
+
+  const images = options.imageStore ?? imageStoreFromEnv();
+  const prescriptions = new PrescriptionService(pool, images);
+  // before express.json(), it needs a bigger size limit
+  app.use(prescriptionUploadRouter(prescriptions));
 
   const frontendUrl = options.frontendUrl ?? process.env.FRONTEND_URL ?? "http://localhost:3000";
   const payments = new PaymentService(pool, options.paymentProvider ?? providerFromEnv(frontendUrl), frontendUrl);
@@ -32,7 +39,8 @@ export function createApp(pool: Pool, options: AppOptions = {}) {
 
   app.use(reservationsRouter(new ReservationService(pool)));
   app.use(paymentsRouter(payments));
-  app.use(ratingsRouter(new RatingService(pool)));
+  app.use(prescriptionsRouter(prescriptions));
+  if (images instanceof LocalImageStore) app.use(localFilesRouter(images));
 
   app.use((req) => {
     throw new ApiError(404, "not_found", `No route for ${req.method} ${req.path}`);
