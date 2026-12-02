@@ -71,7 +71,7 @@ Only pharmacists have accounts; patients stay guests. Code: `src/auth/`.
 
 | Method | Path              | Body                                                                 |
 |--------|-------------------|----------------------------------------------------------------------|
-| POST   | `/auth/sign-up`   | `full_name, email, phone, password, license_number, license_file_name, pharmacy: { name, wilaya, commune, address, phone, location: { lat, lng }, opening_hours }` |
+| POST   | `/auth/sign-up`   | `full_name, email, phone, password, license_number, license_file, pharmacy: { name, wilaya, commune, address, phone, location: { lat, lng }, opening_hours }` |
 | POST   | `/auth/sign-in`   | `email, password`                                                    |
 | POST   | `/auth/sign-out`  |                                                                      |
 | GET    | `/auth/me`        | the signed-in account                                                |
@@ -81,6 +81,17 @@ row (`pending` until an admin reviews it) and the pharmacy it owns, in one
 transaction, then signs the pharmacist in. Sign-up, sign-in and `/auth/me` all
 return `{ user, pharmacies, verification }`.
 
+**Licence document.** `license_file` is the file as a data URL, what
+`FileReader.readAsDataURL(file)` gives (`"data:application/pdf;base64,…"`).
+PDF, JPEG, PNG or WebP, at most 5 MB, the same limit as the sign-up form; the
+type is checked from the file's bytes, not its name. It is stored in the
+private Supabase Storage bucket `licences` (created on first use) at
+`licences/<user id>/licence.<ext>`, and that path is saved in
+`pharmacist_verifications.document_storage_path`. If sign-up fails after the
+upload, the file is deleted. Admins can open the documents in the Supabase
+dashboard (Storage → licences). Sign-up accepts bodies up to 8 MB; every
+other route keeps the 100 kB default.
+
 The session is a JWT (HS256) in an httpOnly, `SameSite=Lax` cookie named
 `dwa_session` that lasts 12 hours. Passwords are hashed with scrypt. Both use
 `node:crypto`, so there are no extra packages.
@@ -88,6 +99,8 @@ The session is a JWT (HS256) in an httpOnly, `SameSite=Lax` cookie named
 | Variable         | Notes                                                                 |
 |------------------|-----------------------------------------------------------------------|
 | `SESSION_SECRET` | at least 32 characters; required in production. Without it, development uses a random one and everyone is signed out when the server restarts. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `SUPABASE_URL`   | the project URL, `https://<project-ref>.supabase.co`                  |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase dashboard → Project Settings → API Keys: the `service_role` key (or a new `sb_secret_…` key). Server only: never in the frontend or in git. Both are required in production; without them, development keeps licence documents in memory. |
 
 To protect a route, add the `signedIn` middleware from `app.ts` to it, then
 call `assertOwnsPharmacy(pool, signedInUser(req), pharmacyId)` from
@@ -119,7 +132,10 @@ quantity. Code: `src/stock/`.
 | 409    | `unique_violation`       | licence number already registered, or the same batch twice  |
 | 409    | `check_violation`        | total set below the boxes reservations are holding          |
 | 409    | `foreign_key_violation`  | deleting a batch that reservations point at                 |
+| 413    | `payload_too_large`      | body over the limit (8 MB for sign-up, 100 kB elsewhere)    |
+| 503    | `storage_unavailable`    | the licence document couldn't be stored; nothing was created |
 
 Tests: `test/auth.test.ts` and `test/stock.test.ts` need the database, like the
-reservation tests. `test/auth-crypto.test.ts` doesn't:
-`npx tsx --test test/auth-crypto.test.ts`.
+reservation tests; they keep licence documents in memory, never in the real
+bucket. `test/auth-crypto.test.ts` and `test/licence.test.ts` need neither:
+`npx tsx --test test/auth-crypto.test.ts test/licence.test.ts`.
