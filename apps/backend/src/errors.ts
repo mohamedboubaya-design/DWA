@@ -11,6 +11,13 @@ export type ErrorCode =
   | "insufficient_stock"
   | "expired_batch"
   | "illegal_transition"
+  | "unauthorized"
+  | "forbidden"
+  | "invalid_credentials"
+  | "email_taken"
+  | "unique_violation"
+  | "check_violation"
+  | "foreign_key_violation"
   | "internal";
 
 export class ApiError extends Error {
