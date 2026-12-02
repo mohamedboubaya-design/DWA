@@ -64,3 +64,23 @@ Errors come back as `{ "error": code, "message": text }`:
 | 400    | `validation_failed`                        |
 | 404    | `not_found`                                |
 | 409    | `insufficient_stock`, `expired_batch`, `illegal_transition` |
+
+## Ratings
+
+Once a reservation is completed (the boxes were picked up), the patient can
+rate the pharmacy from 1 to 5 stars, with an optional comment.
+
+| Method | Path                         | Body / notes                                  |
+|--------|------------------------------|-----------------------------------------------|
+| POST   | `/reservations/:id/rating`   | `phone, rating (1-5), comment?` (500 chars)   |
+| GET    | `/reservations/:id/rating`   | `?phone=`                                      |
+| GET    | `/pharmacies/:id/ratings`    | `rating_avg, count, reviews` (20 latest comments) |
+
+- One rating per reservation, only after pickup. The database already
+  enforces both (`trg_check_rating_completed`, UNIQUE `reservation_id`) and
+  recomputes `pharmacies.rating_avg`; the API checks first to give clear errors.
+- The pharmacy and the patient come from the reservation, never from the request.
+- Public reviews show stars, comment and date, nothing about who wrote them.
+
+Design: `docs/architecture/ratings.md`.
+Test report: `docs/testing/ratings-test-report.md`.
