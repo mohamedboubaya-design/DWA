@@ -17,6 +17,10 @@ It reads `DATABASE_URL` from the `.env` at the repo root. Other settings:
 | `PORT`              | 4000    |                                              |
 | `DATABASE_SSL`      | on      | set to `false` for a local Postgres          |
 | `DATABASE_POOL_MAX` | 10      |                                              |
+| `SUPABASE_SERVICE_ROLE_KEY` | none | with `SUPABASE_URL`: images go to Supabase Storage |
+| `PRESCRIPTIONS_BUCKET` | prescriptions | a private bucket                     |
+| `FILES_SECRET`      | random  | signs local image links (no Supabase)        |
+| `UPLOADS_DIR`       | `.uploads/` | where local images go                    |
 
 ## Tests
 
@@ -64,3 +68,30 @@ Errors come back as `{ "error": code, "message": text }`:
 | 400    | `validation_failed`                        |
 | 404    | `not_found`                                |
 | 409    | `insufficient_stock`, `expired_batch`, `illegal_transition` |
+
+## Prescriptions
+
+A patient sends a photo of their prescription; the pharmacies of their
+wilaya answer whether they have it, have part of it, or don't, and can
+refer them to another pharmacy.
+
+| Method | Path                            | Body / notes                                                        |
+|--------|---------------------------------|---------------------------------------------------------------------|
+| POST   | `/prescriptions`                | `phone, wilaya, image` (data URL, JPEG/PNG/WebP, 5 MB), optional `notes, full_name` |
+| GET    | `/prescriptions/:id`            | `?phone=`; the prescription, an image link, every answer          |
+| PATCH  | `/prescriptions/:id`            | `phone, status: closed`                                             |
+| GET    | `/pharmacies/:id/prescriptions` | the pharmacist's inbox: open, same wilaya, last 7 days              |
+| POST   | `/prescriptions/:id/responses`  | `pharmacy_id, pharmacist_id, availability_status, response_notes?, referred_pharmacy_id?` |
+
+Status: `uploaded` → `answered` (first answer) → `closed` (by the patient).
+
+- Images are health data: they're never public. The API only gives out
+  links that expire after 5 minutes (Supabase signed URLs, or `/files/...`
+  links signed with HMAC when running without Supabase).
+- The file type is read from the image's first bytes, not from its label.
+- The pharmacist inbox has no patient name or phone.
+- A pharmacy answers once (`uq_prescription_response_per_pharmacy`,
+  migration 004), only for its own wilaya, and only its pharmacist can.
+
+Design: `docs/architecture/prescriptions.md`.
+Test report: `docs/testing/prescriptions-test-report.md`.
