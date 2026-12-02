@@ -8,6 +8,8 @@ import { chargilyWebhookRouter, paymentsRouter } from "./payments/payments.route
 import { PaymentService } from "./payments/payments.service";
 import { localFilesRouter, prescriptionsRouter, prescriptionUploadRouter } from "./prescriptions/prescriptions.routes";
 import { PrescriptionService } from "./prescriptions/prescriptions.service";
+import { ratingsRouter } from "./ratings/ratings.routes";
+import { RatingService } from "./ratings/ratings.service";
 import { reservationsRouter } from "./reservations/reservations.routes";
 import { ReservationService } from "./reservations/reservations.service";
 import { type ImageStore, imageStoreFromEnv, LocalImageStore } from "./storage/images";
@@ -42,6 +44,7 @@ export function createApp(pool: Pool, options: AppOptions = {}) {
   app.use(reservationsRouter(new ReservationService(pool)));
   app.use(alertsRouter(new AlertService(pool)));
   app.use(paymentsRouter(payments));
+  app.use(ratingsRouter(new RatingService(pool)));
   app.use(prescriptionsRouter(prescriptions));
   if (images instanceof LocalImageStore) app.use(localFilesRouter(images));
 
