@@ -8,6 +8,7 @@ Express + TypeScript API on top of the PostgreSQL schema in `database/`.
 cd apps/backend
 npm install
 npm run dev        # http://localhost:4000
+npm run worker     # background jobs (alerts, reminders), in a second terminal
 ```
 
 It reads `DATABASE_URL` from the `.env` at the repo root. Other settings:
@@ -17,6 +18,7 @@ It reads `DATABASE_URL` from the `.env` at the repo root. Other settings:
 | `PORT`              | 4000    |                                              |
 | `DATABASE_SSL`      | on      | set to `false` for a local Postgres          |
 | `DATABASE_POOL_MAX` | 10      |                                              |
+| `WORKER_CONCURRENCY` | 2      | jobs one worker runs at the same time        |
 | `CHARGILY_SECRET_KEY` | none  | without it, payments use the demo page       |
 | `CHARGILY_MODE`     | test    | `live` only with live keys                   |
 | `FRONTEND_URL`      | http://localhost:3000 | where Chargily sends the patient back |
@@ -72,6 +74,38 @@ Errors come back as `{ "error": code, "message": text }`:
 | 400    | `validation_failed`                        |
 | 404    | `not_found`                                |
 | 409    | `insufficient_stock`, `expired_batch`, `illegal_transition` |
+
+## Alerts and background jobs
+
+Patients can ask to be told when a medicine is back in stock, or to be
+reminded before their treatment runs out. The SMS go out from a separate
+process, the worker (`npm run worker`), through the `jobs` table
+(`database/migrations/003_jobs_and_alerts.sql`).
+
+| Method | Path          | Body                                                                 |
+|--------|---------------|----------------------------------------------------------------------|
+| POST   | `/alerts`     | `type: back_in_stock`, `medicine_id, phone`, optional `pharmacy_id, full_name` |
+| POST   | `/alerts`     | `type: refill_reminder`, `medicine_id, phone, refill_interval_days, days_left` |
+| GET    | `/alerts/:id` | `?phone=`                                                            |
+| PATCH  | `/alerts/:id` | `phone, refilled: true` (a new box was bought)                       |
+| DELETE | `/alerts/:id` | `phone`                                                              |
+
+How it fits together:
+
+```
+stock comes back  -> trigger queues 'back_in_stock'  -> worker finds the alerts -> 'notify' job per patient -> SMS
+every day 09:00   -> scheduler queues 'refill_reminders' -> due reminders        -> 'notify' job per patient -> SMS
+```
+
+- A wrong phone gets the same 404 as an unknown alert.
+- Back-in-stock alerts are used once; reminders repeat every `refill_interval_days`.
+- Several workers can run at once: jobs are taken with `FOR UPDATE SKIP LOCKED`,
+  a job whose worker dies comes back when its lease ends, and failed jobs are
+  retried with a growing wait, up to 5 times.
+- No SMS provider yet: the worker prints the messages (number partly hidden).
+
+Design: `docs/architecture/alerts-and-jobs.md`.
+Test report: `docs/testing/alerts-and-jobs-test-report.md`.
 
 ## Payments (reservation deposit)
 
