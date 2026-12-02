@@ -11,6 +11,7 @@ export type ErrorCode =
   | "insufficient_stock"
   | "expired_batch"
   | "illegal_transition"
+  | "already_in_stock"
   | "already_answered"
   | "forbidden"
   | "too_large"
