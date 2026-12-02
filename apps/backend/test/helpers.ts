@@ -9,8 +9,8 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import type { Pool } from "pg";
 import { createApp } from "../src/app";
-import { memoryLicenceStorage, type LicenceStorage } from "../src/auth/licence-storage";
 import { SESSION_COOKIE } from "../src/auth/session";
+import type { ImageStore, StoredType } from "../src/storage/images";
 
 export const PASSWORD = "a-long-password";
 const DOMAIN = "auth-test.dwa.test";
@@ -37,12 +37,29 @@ export interface TestServer {
   close(): Promise<void>;
 }
 
+/** An ImageStore kept in a Map, so a test can see what was stored without touching disk or Supabase. */
+export function memoryStore(): ImageStore & { files: Map<string, { bytes: Buffer; type: StoredType }> } {
+  const files = new Map<string, { bytes: Buffer; type: StoredType }>();
+  return {
+    files,
+    async put(key, bytes, type) {
+      files.set(key, { bytes, type });
+    },
+    async signedUrl(key) {
+      return `memory://${key}`;
+    },
+    async remove(key) {
+      files.delete(key);
+    },
+  };
+}
+
 /**
- * Starts the API on a free port. Licence documents go to the given storage,
+ * Starts the API on a free port. Licence documents go to the given store,
  * in memory by default, so tests never upload to the real bucket.
  */
-export async function startServer(pool: Pool, licenceStorage: LicenceStorage = memoryLicenceStorage()): Promise<TestServer> {
-  const server = createApp(pool, { licenceStorage }).listen(0, "127.0.0.1");
+export async function startServer(pool: Pool, licenceStore: ImageStore = memoryStore()): Promise<TestServer> {
+  const server = createApp(pool, { licenceStore }).listen(0, "127.0.0.1");
   await once(server, "listening");
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
