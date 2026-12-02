@@ -1,8 +1,8 @@
 import { DatabaseError, type Pool } from "pg";
 import { withTransaction } from "../db";
 import { ApiError } from "../errors";
+import type { ImageStore } from "../storage/images";
 import type { LicenceFile } from "./licence-file";
-import type { LicenceStorage } from "./licence-storage";
 import { hashPassword, spendPasswordCheck, verifyPassword } from "./password";
 
 export type OpeningHours = Partial<Record<"mon_fri" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun", string>>;
@@ -81,7 +81,7 @@ const licenceTaken = () => new ApiError(409, "unique_violation", "This licence n
 export class AuthService {
   constructor(
     private readonly pool: Pool,
-    private readonly licences: LicenceStorage,
+    private readonly licences: ImageStore,
   ) {}
 
   /**
@@ -110,8 +110,10 @@ export class AuthService {
         const taken = await client.query("SELECT 1 FROM pharmacist_verifications WHERE license_number = $1", [input.license_number]);
         if (taken.rowCount) throw licenceTaken();
 
-        // The path is built here, never from the file's name.
-        uploaded.path = await this.licences.upload(`${userId}/licence.${input.license_file.extension}`, input.license_file);
+        // The key is built here, never from the file's name (same layout as prescriptions/<id>.jpg).
+        const key = `licences/${userId}/licence.${input.license_file.extension}`;
+        await this.licences.put(key, input.license_file.bytes, input.license_file.type);
+        uploaded.path = key;
         await client.query(
           `INSERT INTO pharmacist_verifications (user_id, license_number, document_storage_path)
            VALUES ($1, $2, $3)`,

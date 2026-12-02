@@ -3,8 +3,8 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { isAlgerianMobile, normalizePhone } from "../phone";
 import { AuthService } from "./auth.service";
+import type { ImageStore } from "../storage/images";
 import { MAX_LICENCE_DATA_URL_LENGTH, parseLicenceFile } from "./licence-file";
-import type { LicenceStorage } from "./licence-storage";
 import { clearSessionCookie, setSessionCookie, signedInUser } from "./session";
 
 // The licence document, as a data URL ("data:application/pdf;base64,…").
@@ -73,7 +73,7 @@ const signInBody = z.object({
   password: z.string().min(1).max(200),
 });
 
-export function authRouter(pool: Pool, secret: Buffer, signedIn: RequestHandler, licences: LicenceStorage): Router {
+export function authRouter(pool: Pool, secret: Buffer, signedIn: RequestHandler, licences: ImageStore): Router {
   const service = new AuthService(pool, licences);
   const router = Router();
 
