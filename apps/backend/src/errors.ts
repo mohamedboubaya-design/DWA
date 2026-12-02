@@ -18,6 +18,8 @@ export type ErrorCode =
   | "unique_violation"
   | "check_violation"
   | "foreign_key_violation"
+  | "payload_too_large"
+  | "storage_unavailable"
   | "internal";
 
 export class ApiError extends Error {
@@ -56,13 +58,21 @@ export function fromPostgres(err: unknown): ApiError | null {
   return null;
 }
 
+/** express.json() failures: a body over the size limit, or one that isn't JSON. */
+function fromBodyParser(err: unknown): ApiError | null {
+  if (typeof err !== "object" || err === null || !("type" in err)) return null;
+  if (err.type === "entity.too.large") return new ApiError(413, "payload_too_large", "The request body is too large");
+  if (err.type === "entity.parse.failed") return new ApiError(400, "validation_failed", "The request body isn't valid JSON");
+  return null;
+}
+
 export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   const apiError =
     err instanceof ApiError
       ? err
       : err instanceof ZodError
         ? new ApiError(400, "validation_failed", err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "))
-        : fromPostgres(err);
+        : (fromBodyParser(err) ?? fromPostgres(err));
 
   if (apiError) {
     res.status(apiError.status).json({ error: apiError.code, message: apiError.message });

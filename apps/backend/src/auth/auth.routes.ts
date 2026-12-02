@@ -3,7 +3,22 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { isAlgerianMobile, normalizePhone } from "../phone";
 import { AuthService } from "./auth.service";
+import { MAX_LICENCE_DATA_URL_LENGTH, parseLicenceFile } from "./licence-file";
+import type { LicenceStorage } from "./licence-storage";
 import { clearSessionCookie, setSessionCookie, signedInUser } from "./session";
+
+// The licence document, as a data URL ("data:application/pdf;base64,…").
+const licenceFile = z
+  .string()
+  .max(MAX_LICENCE_DATA_URL_LENGTH, "must be under 5 MB")
+  .transform((value, ctx) => {
+    const parsed = parseLicenceFile(value);
+    if ("error" in parsed) {
+      ctx.addIssue({ code: "custom", message: parsed.error });
+      return z.NEVER;
+    }
+    return parsed.file;
+  });
 
 // Same limits as the frontend's sign-up form, so both refuse the same input.
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -37,7 +52,7 @@ const signUpBody = z.object({
     .default(null),
   password: z.string().min(8).max(200),
   license_number: z.string().trim().min(3).max(50),
-  license_file_name: z.string().trim().min(1).max(200),
+  license_file: licenceFile,
   pharmacy: z.object({
     name: z.string().trim().min(2).max(120),
     wilaya: z.string().trim().min(2).max(60),
@@ -58,8 +73,8 @@ const signInBody = z.object({
   password: z.string().min(1).max(200),
 });
 
-export function authRouter(pool: Pool, secret: Buffer, signedIn: RequestHandler): Router {
-  const service = new AuthService(pool);
+export function authRouter(pool: Pool, secret: Buffer, signedIn: RequestHandler, licences: LicenceStorage): Router {
+  const service = new AuthService(pool, licences);
   const router = Router();
 
   // Creates the account and signs it in straight away, like the frontend does.
