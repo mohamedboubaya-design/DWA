@@ -103,3 +103,23 @@ Test report: `docs/testing/payments-test-report.md`.
 Payment errors: 409 `not_payable` (no deposit, hold over, not pending),
 409 `already_paid`, 403 `bad_signature`, 502 `payment_provider_error`,
 503 when the webhook has no key.
+
+## Ratings
+
+Once a reservation is completed (the boxes were picked up), the patient can
+rate the pharmacy from 1 to 5 stars, with an optional comment.
+
+| Method | Path                         | Body / notes                                  |
+|--------|------------------------------|-----------------------------------------------|
+| POST   | `/reservations/:id/rating`   | `phone, rating (1-5), comment?` (500 chars)   |
+| GET    | `/reservations/:id/rating`   | `?phone=`                                      |
+| GET    | `/pharmacies/:id/ratings`    | `rating_avg, count, reviews` (20 latest comments) |
+
+- One rating per reservation, only after pickup. The database already
+  enforces both (`trg_check_rating_completed`, UNIQUE `reservation_id`) and
+  recomputes `pharmacies.rating_avg`; the API checks first to give clear errors.
+- The pharmacy and the patient come from the reservation, never from the request.
+- Public reviews show stars, comment and date, nothing about who wrote them.
+
+Design: `docs/architecture/ratings.md`.
+Test report: `docs/testing/ratings-test-report.md`.
