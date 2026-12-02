@@ -9,10 +9,18 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import type { Pool } from "pg";
 import { createApp } from "../src/app";
+import { memoryLicenceStorage, type LicenceStorage } from "../src/auth/licence-storage";
 import { SESSION_COOKIE } from "../src/auth/session";
 
 export const PASSWORD = "a-long-password";
 const DOMAIN = "auth-test.dwa.test";
+
+/** A data URL like the one the browser makes from a file. */
+export const dataUrl = (type: string, content: string | Buffer) =>
+  `data:${type};base64,${Buffer.from(content).toString("base64")}`;
+
+/** A tiny but real PDF, as the licence document. */
+export const LICENCE_PDF = dataUrl("application/pdf", "%PDF-1.4\n% DWA test licence\n%%EOF\n");
 
 export interface ApiResponse {
   status: number;
@@ -29,8 +37,12 @@ export interface TestServer {
   close(): Promise<void>;
 }
 
-export async function startServer(pool: Pool): Promise<TestServer> {
-  const server = createApp(pool).listen(0, "127.0.0.1");
+/**
+ * Starts the API on a free port. Licence documents go to the given storage,
+ * in memory by default, so tests never upload to the real bucket.
+ */
+export async function startServer(pool: Pool, licenceStorage: LicenceStorage = memoryLicenceStorage()): Promise<TestServer> {
+  const server = createApp(pool, { licenceStorage }).listen(0, "127.0.0.1");
   await once(server, "listening");
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -83,7 +95,7 @@ export function testAccounts(file: string) {
         phone: "0550 12 34 56",
         password: PASSWORD,
         license_number: `TEST-${tag}-${count}`,
-        license_file_name: "licence scan.pdf",
+        license_file: LICENCE_PDF,
         pharmacy: {
           name: "Pharmacie Test",
           wilaya: "Alger",

@@ -1,6 +1,8 @@
 import { DatabaseError, type Pool } from "pg";
 import { withTransaction } from "../db";
 import { ApiError } from "../errors";
+import type { LicenceFile } from "./licence-file";
+import type { LicenceStorage } from "./licence-storage";
 import { hashPassword, spendPasswordCheck, verifyPassword } from "./password";
 
 export type OpeningHours = Partial<Record<"mon_fri" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun", string>>;
@@ -16,7 +18,7 @@ export interface SignUpInput {
   phone: string | null;
   password: string;
   license_number: string;
-  license_file_name: string;
+  license_file: LicenceFile;
   pharmacy: {
     name: string;
     wilaya: string;
@@ -74,19 +76,24 @@ const PHARMACY_COLUMNS = `
   opening_hours, pro_plan_until, rating_avg::float8 AS rating_avg, created_at, updated_at`;
 
 const invalidCredentials = () => new ApiError(401, "invalid_credentials", "Wrong email or password");
+const licenceTaken = () => new ApiError(409, "unique_violation", "This licence number is already registered");
 
 export class AuthService {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly licences: LicenceStorage,
+  ) {}
 
   /**
    * Creates the account (users, role pharmacist), its licence check
-   * (pharmacist_verifications, pending until an admin reviews it) and the
-   * pharmacy it owns, in one transaction: either all three exist or none.
-   * Returns the new user's id.
+   * (pharmacist_verifications, pending until an admin reviews it, with the
+   * licence document in storage) and the pharmacy it owns, in one
+   * transaction: either all of it exists or none. Returns the new user's id.
    */
   async signUp(input: SignUpInput): Promise<string> {
     // Hash before opening the transaction, so the slow part doesn't hold a connection.
     const passwordHash = await hashPassword(input.password);
+    const uploaded: { path?: string } = {};
 
     try {
       return await withTransaction(this.pool, async (client) => {
@@ -98,13 +105,17 @@ export class AuthService {
         );
         const userId = user.rows[0].id;
 
-        // TODO: upload the licence document to storage. Until then this is the
-        // path it will have; the column is NOT NULL.
-        const fileName = input.license_file_name.replace(/[^\w.-]/g, "_");
+        // Check the licence number before uploading, so a taken one doesn't
+        // cost an upload. The UNIQUE constraint below still decides a race.
+        const taken = await client.query("SELECT 1 FROM pharmacist_verifications WHERE license_number = $1", [input.license_number]);
+        if (taken.rowCount) throw licenceTaken();
+
+        // The path is built here, never from the file's name.
+        uploaded.path = await this.licences.upload(`${userId}/licence.${input.license_file.extension}`, input.license_file);
         await client.query(
           `INSERT INTO pharmacist_verifications (user_id, license_number, document_storage_path)
            VALUES ($1, $2, $3)`,
-          [userId, input.license_number, `licences/${userId}/${fileName}`],
+          [userId, input.license_number, uploaded.path],
         );
 
         const p = input.pharmacy;
@@ -120,10 +131,14 @@ export class AuthService {
         return userId;
       });
     } catch (err) {
+      // The account wasn't created, so its document mustn't stay behind.
+      if (uploaded.path) {
+        await this.licences.remove(uploaded.path).catch((e) => console.error(`couldn't remove ${uploaded.path} after a failed sign-up:`, e));
+      }
       // The UNIQUE constraints decide, so two sign-ups racing with the same email can't both win.
       if (err instanceof DatabaseError && err.code === "23505") {
         if (err.constraint?.includes("email")) throw new ApiError(409, "email_taken", "An account already uses this email");
-        if (err.constraint?.includes("license")) throw new ApiError(409, "unique_violation", "This licence number is already registered");
+        if (err.constraint?.includes("license")) throw licenceTaken();
       }
       throw err;
     }

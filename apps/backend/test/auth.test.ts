@@ -5,12 +5,15 @@
  */
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { memoryLicenceStorage } from "../src/auth/licence-storage";
 import { hashPassword } from "../src/auth/password";
 import { createPool } from "../src/db";
-import { PASSWORD, startServer, testAccounts, type TestServer } from "./helpers";
+import { ApiError } from "../src/errors";
+import { dataUrl, PASSWORD, startServer, testAccounts, type TestServer } from "./helpers";
 
 const pool = createPool();
 const accounts = testAccounts("auth");
+const licences = memoryLicenceStorage();
 let server: TestServer;
 
 const signUp = (body: unknown) => server.api("POST", "/auth/sign-up", { body });
@@ -18,7 +21,7 @@ const signIn = (email: string, password: string) => server.api("POST", "/auth/si
 const me = (cookie: string | null) => server.api("GET", "/auth/me", { cookie });
 
 before(async () => {
-  server = await startServer(pool);
+  server = await startServer(pool, licences);
 });
 
 after(async () => {
@@ -57,6 +60,66 @@ describe("POST /auth/sign-up", () => {
     assert.ok(rows[0].law_18_07_consent_at, "consent time recorded");
   });
 
+  test("stores the licence document and records where it is", async () => {
+    const res = await signUp(accounts.signUpBody());
+    const { rows } = await pool.query("SELECT document_storage_path FROM pharmacist_verifications WHERE user_id = $1", [res.body.user.id]);
+    const path = rows[0].document_storage_path;
+
+    assert.equal(path, `licences/${res.body.user.id}/licence.pdf`);
+    assert.equal(licences.files.get(path)?.contentType, "application/pdf");
+  });
+
+  test("a photo of the licence is accepted too", async () => {
+    const jpeg = dataUrl("image/jpeg", Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]));
+    const res = await signUp(accounts.signUpBody({ license_file: jpeg }));
+
+    assert.equal(res.status, 201);
+    assert.equal(licences.files.get(`licences/${res.body.user.id}/licence.jpg`)?.contentType, "image/jpeg");
+  });
+
+  test("refuses a missing, fake or too big licence document", async () => {
+    const base = accounts.signUpBody();
+    const cases = {
+      missing: undefined,
+      "not a data URL": "licence.pdf",
+      "text pretending to be a PDF": dataUrl("application/pdf", "just some text"),
+      "over 5 MB": dataUrl("application/pdf", Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(5 * 1024 * 1024)])),
+    };
+    for (const [name, license_file] of Object.entries(cases)) {
+      const res = await signUp({ ...base, license_file });
+      assert.equal(res.status, 400, name);
+      assert.equal(res.body.error, "validation_failed", name);
+    }
+    const { rowCount } = await pool.query("SELECT 1 FROM users WHERE email = $1", [base.email]);
+    assert.equal(rowCount, 0);
+  });
+
+  test("a body over 8 MB is refused before it is read", async () => {
+    const res = await signUp({ ...accounts.signUpBody(), license_file: "x".repeat(9 * 1024 * 1024) });
+    assert.equal(res.status, 413);
+    assert.equal(res.body.error, "payload_too_large");
+  });
+
+  test("if the document can't be stored, no account is created", async () => {
+    const broken = await startServer(pool, {
+      upload: async () => {
+        throw new ApiError(503, "storage_unavailable", "storage is down");
+      },
+      remove: async () => {},
+    });
+    try {
+      const body = accounts.signUpBody();
+      const res = await broken.api("POST", "/auth/sign-up", { body });
+
+      assert.equal(res.status, 503);
+      assert.equal(res.body.error, "storage_unavailable");
+      const { rowCount } = await pool.query("SELECT 1 FROM users WHERE email = $1", [body.email]);
+      assert.equal(rowCount, 0);
+    } finally {
+      await broken.close();
+    }
+  });
+
   test("an email can only be used once, whatever its case", async () => {
     const first = accounts.signUpBody();
     assert.equal((await signUp(first)).status, 201);
@@ -70,6 +133,7 @@ describe("POST /auth/sign-up", () => {
     const first = accounts.signUpBody();
     assert.equal((await signUp(first)).status, 201);
 
+    const filesBefore = licences.files.size;
     const second = accounts.signUpBody({ license_number: first.license_number });
     const res = await signUp(second);
     assert.equal(res.status, 409);
@@ -77,6 +141,7 @@ describe("POST /auth/sign-up", () => {
 
     const { rowCount } = await pool.query("SELECT 1 FROM users WHERE email = $1", [second.email]);
     assert.equal(rowCount, 0, "the user row was rolled back with the rest");
+    assert.equal(licences.files.size, filesBefore, "no document left behind");
   });
 
   test("refuses invalid sign-ups", async () => {
