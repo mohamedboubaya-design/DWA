@@ -1,5 +1,7 @@
 import express from "express";
 import type { Pool } from "pg";
+import { alertsRouter } from "./alerts/alerts.routes";
+import { AlertService } from "./alerts/alerts.service";
 import { ApiError, errorHandler } from "./errors";
 import { type PaymentProvider, providerFromEnv } from "./payments/chargily";
 import { chargilyWebhookRouter, paymentsRouter } from "./payments/payments.routes";
@@ -38,6 +40,7 @@ export function createApp(pool: Pool, options: AppOptions = {}) {
   });
 
   app.use(reservationsRouter(new ReservationService(pool)));
+  app.use(alertsRouter(new AlertService(pool)));
   app.use(paymentsRouter(payments));
   app.use(prescriptionsRouter(prescriptions));
   if (images instanceof LocalImageStore) app.use(localFilesRouter(images));
