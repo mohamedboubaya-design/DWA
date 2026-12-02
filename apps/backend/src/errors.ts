@@ -11,10 +11,17 @@ export type ErrorCode =
   | "insufficient_stock"
   | "expired_batch"
   | "illegal_transition"
+  | "already_in_stock"
+  | "already_rated"
   | "already_answered"
   | "forbidden"
   | "too_large"
   | "storage_error"
+  // payments
+  | "not_payable"
+  | "already_paid"
+  | "bad_signature"
+  | "payment_provider_error"
   | "internal";
 
 export class ApiError extends Error {
@@ -36,6 +43,7 @@ const RAISED: Array<[prefix: string, status: number, code: ErrorCode]> = [
   ["Insufficient stock", 409, "insufficient_stock"],
   ["Cannot reserve expired medication batch", 409, "expired_batch"],
   ["Illegal reservation transition", 409, "illegal_transition"],
+  ["Cannot rate", 409, "illegal_transition"], // trg_check_rating_completed
   ["Stock item", 404, "not_found"],
   ["Reservation", 404, "not_found"],
 ];
@@ -51,11 +59,18 @@ export function fromPostgres(err: unknown): ApiError | null {
   if (code === "23514" && message.includes("referral_not_self")) {
     return new ApiError(400, "validation_failed", "A pharmacy can't refer a patient to itself");
   }
+  if (code === "23514" && message.includes("valid_rating")) {
+    return new ApiError(400, "validation_failed", "rating: a whole number from 1 to 5");
+  }
   // stock_quantity_check: the last guard if two holds slip past each other.
   if (code === "23514") return new ApiError(409, "insufficient_stock", message);
   // two answers from the same pharmacy at the same moment: the second one lands here
   if (code === "23505" && message.includes("uq_prescription_response_per_pharmacy")) {
     return new ApiError(409, "already_answered", "This pharmacy has already answered");
+  }
+  // pharmacy_ratings.reservation_id is UNIQUE: a second rating (or two at once) lands here
+  if (code === "23505" && message.includes("pharmacy_ratings_reservation_id")) {
+    return new ApiError(409, "already_rated", "This reservation has already been rated");
   }
   return null;
 }
