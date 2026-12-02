@@ -4,6 +4,8 @@ import { ApiError, errorHandler } from "./errors";
 import { type PaymentProvider, providerFromEnv } from "./payments/chargily";
 import { chargilyWebhookRouter, paymentsRouter } from "./payments/payments.routes";
 import { PaymentService } from "./payments/payments.service";
+import { ratingsRouter } from "./ratings/ratings.routes";
+import { RatingService } from "./ratings/ratings.service";
 import { reservationsRouter } from "./reservations/reservations.routes";
 import { ReservationService } from "./reservations/reservations.service";
 
@@ -30,6 +32,7 @@ export function createApp(pool: Pool, options: AppOptions = {}) {
 
   app.use(reservationsRouter(new ReservationService(pool)));
   app.use(paymentsRouter(payments));
+  app.use(ratingsRouter(new RatingService(pool)));
 
   app.use((req) => {
     throw new ApiError(404, "not_found", `No route for ${req.method} ${req.path}`);
