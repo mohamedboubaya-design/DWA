@@ -15,6 +15,11 @@ export type ErrorCode =
   | "forbidden"
   | "too_large"
   | "storage_error"
+  // payments
+  | "not_payable"
+  | "already_paid"
+  | "bad_signature"
+  | "payment_provider_error"
   | "internal";
 
 export class ApiError extends Error {
