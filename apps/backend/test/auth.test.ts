@@ -5,15 +5,14 @@
  */
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { memoryLicenceStorage } from "../src/auth/licence-storage";
 import { hashPassword } from "../src/auth/password";
 import { createPool } from "../src/db";
 import { ApiError } from "../src/errors";
-import { dataUrl, PASSWORD, startServer, testAccounts, type TestServer } from "./helpers";
+import { dataUrl, memoryStore, PASSWORD, startServer, testAccounts, type TestServer } from "./helpers";
 
 const pool = createPool();
 const accounts = testAccounts("auth");
-const licences = memoryLicenceStorage();
+const licences = memoryStore();
 let server: TestServer;
 
 const signUp = (body: unknown) => server.api("POST", "/auth/sign-up", { body });
@@ -66,7 +65,7 @@ describe("POST /auth/sign-up", () => {
     const path = rows[0].document_storage_path;
 
     assert.equal(path, `licences/${res.body.user.id}/licence.pdf`);
-    assert.equal(licences.files.get(path)?.contentType, "application/pdf");
+    assert.equal(licences.files.get(path)?.type, "application/pdf");
   });
 
   test("a photo of the licence is accepted too", async () => {
@@ -74,7 +73,7 @@ describe("POST /auth/sign-up", () => {
     const res = await signUp(accounts.signUpBody({ license_file: jpeg }));
 
     assert.equal(res.status, 201);
-    assert.equal(licences.files.get(`licences/${res.body.user.id}/licence.jpg`)?.contentType, "image/jpeg");
+    assert.equal(licences.files.get(`licences/${res.body.user.id}/licence.jpg`)?.type, "image/jpeg");
   });
 
   test("refuses a missing, fake or too big licence document", async () => {
@@ -97,22 +96,22 @@ describe("POST /auth/sign-up", () => {
   test("a body over 8 MB is refused before it is read", async () => {
     const res = await signUp({ ...accounts.signUpBody(), license_file: "x".repeat(9 * 1024 * 1024) });
     assert.equal(res.status, 413);
-    assert.equal(res.body.error, "payload_too_large");
+    assert.equal(res.body.error, "too_large");
   });
 
   test("if the document can't be stored, no account is created", async () => {
     const broken = await startServer(pool, {
-      upload: async () => {
-        throw new ApiError(503, "storage_unavailable", "storage is down");
+      ...memoryStore(),
+      put: async () => {
+        throw new ApiError(502, "storage_error", "Storage could not be reached");
       },
-      remove: async () => {},
     });
     try {
       const body = accounts.signUpBody();
       const res = await broken.api("POST", "/auth/sign-up", { body });
 
-      assert.equal(res.status, 503);
-      assert.equal(res.body.error, "storage_unavailable");
+      assert.equal(res.status, 502);
+      assert.equal(res.body.error, "storage_error");
       const { rowCount } = await pool.query("SELECT 1 FROM users WHERE email = $1", [body.email]);
       assert.equal(rowCount, 0);
     } finally {
