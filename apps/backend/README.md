@@ -22,6 +22,10 @@ It reads `DATABASE_URL` from the `.env` at the repo root. Other settings:
 | `CHARGILY_SECRET_KEY` | none  | without it, payments use the demo page       |
 | `CHARGILY_MODE`     | test    | `live` only with live keys                   |
 | `FRONTEND_URL`      | http://localhost:3000 | where Chargily sends the patient back |
+| `SUPABASE_SERVICE_ROLE_KEY` | none | with `SUPABASE_URL`: images go to Supabase Storage |
+| `PRESCRIPTIONS_BUCKET` | prescriptions | a private bucket                     |
+| `FILES_SECRET`      | random  | signs local image links (no Supabase)        |
+| `UPLOADS_DIR`       | `.uploads/` | where local images go                    |
 
 ## Tests
 
@@ -138,22 +142,29 @@ Payment errors: 409 `not_payable` (no deposit, hold over, not pending),
 409 `already_paid`, 403 `bad_signature`, 502 `payment_provider_error`,
 503 when the webhook has no key.
 
-## Ratings
+## Prescriptions
 
-Once a reservation is completed (the boxes were picked up), the patient can
-rate the pharmacy from 1 to 5 stars, with an optional comment.
+A patient sends a photo of their prescription; the pharmacies of their
+wilaya answer whether they have it, have part of it, or don't, and can
+refer them to another pharmacy.
 
-| Method | Path                         | Body / notes                                  |
-|--------|------------------------------|-----------------------------------------------|
-| POST   | `/reservations/:id/rating`   | `phone, rating (1-5), comment?` (500 chars)   |
-| GET    | `/reservations/:id/rating`   | `?phone=`                                      |
-| GET    | `/pharmacies/:id/ratings`    | `rating_avg, count, reviews` (20 latest comments) |
+| Method | Path                            | Body / notes                                                        |
+|--------|---------------------------------|---------------------------------------------------------------------|
+| POST   | `/prescriptions`                | `phone, wilaya, image` (data URL, JPEG/PNG/WebP, 5 MB), optional `notes, full_name` |
+| GET    | `/prescriptions/:id`            | `?phone=`; the prescription, an image link, every answer          |
+| PATCH  | `/prescriptions/:id`            | `phone, status: closed`                                             |
+| GET    | `/pharmacies/:id/prescriptions` | the pharmacist's inbox: open, same wilaya, last 7 days              |
+| POST   | `/prescriptions/:id/responses`  | `pharmacy_id, pharmacist_id, availability_status, response_notes?, referred_pharmacy_id?` |
 
-- One rating per reservation, only after pickup. The database already
-  enforces both (`trg_check_rating_completed`, UNIQUE `reservation_id`) and
-  recomputes `pharmacies.rating_avg`; the API checks first to give clear errors.
-- The pharmacy and the patient come from the reservation, never from the request.
-- Public reviews show stars, comment and date, nothing about who wrote them.
+Status: `uploaded` → `answered` (first answer) → `closed` (by the patient).
 
-Design: `docs/architecture/ratings.md`.
-Test report: `docs/testing/ratings-test-report.md`.
+- Images are health data: they're never public. The API only gives out
+  links that expire after 5 minutes (Supabase signed URLs, or `/files/...`
+  links signed with HMAC when running without Supabase).
+- The file type is read from the image's first bytes, not from its label.
+- The pharmacist inbox has no patient name or phone.
+- A pharmacy answers once (`uq_prescription_response_per_pharmacy`,
+  migration 004), only for its own wilaya, and only its pharmacist can.
+
+Design: `docs/architecture/prescriptions.md`.
+Test report: `docs/testing/prescriptions-test-report.md`.
