@@ -151,6 +151,23 @@ reservation tests; they keep licence documents in memory, never in the real
 bucket. `test/auth-crypto.test.ts` and `test/licence.test.ts` need neither:
 `npx tsx --test test/auth-crypto.test.ts test/licence.test.ts`.
 
+## Pharmacies and on-duty shifts
+
+The pharmacy page, the map and the "de garde tonight" list. Reading is public;
+changing a pharmacy or its shifts needs its signed-in owner. Code: `src/pharmacies/`.
+
+| Method | Path                       | Body / query                                                         |
+|--------|----------------------------|----------------------------------------------------------------------|
+| GET    | `/pharmacies`              | `?wilaya=&commune=&on_duty=true&lat=&lng=&limit=` (closest first when `lat`/`lng` are sent, with `distance_m`) |
+| GET    | `/pharmacies/:id`          | details, `rating_count`, `is_on_duty_now` and `next_shift`            |
+| PATCH  | `/pharmacies/:id`          | any of `name, address, phone, location, opening_hours`               |
+| GET    | `/pharmacies/:id/shifts`   | shifts that aren't over yet, soonest first                           |
+| POST   | `/pharmacies/:id/shifts`   | `duty_date, shift_type (night/weekend/holiday), starts_at, ends_at, notes` |
+| DELETE | `/shifts/:id`              | returns the deleted shift                                            |
+
+A pharmacy has at most one shift of each type per day (409 `unique_violation`).
+Wilaya and commune can't be edited here. Tests: `test/pharmacies.test.ts`.
+
 ## Alerts and background jobs
 
 Patients can ask to be told when a medicine is back in stock, or to be

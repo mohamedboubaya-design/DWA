@@ -2,7 +2,7 @@
 
 Right now every page in `apps/frontend` reads and writes a fake store in localStorage (`apps/frontend/src/lib/db/api.ts`). To plug in the real backend, replace each function in that file with a `fetch()` to the API and keep the same function names, so the pages barely change.
 
-This guide covers what is on `main` today (0fbfe28): reservations, payments, alerts, prescriptions and ratings (Backend 2), and pharmacist sign-in and stock (Backend 1).
+This guide covers what is on `main` today: reservations, payments, alerts, prescriptions, ratings and pharmacies (Backend 2), and pharmacist sign-in and stock (Backend 1).
 
 ## Before you start
 
@@ -103,11 +103,25 @@ All the stock routes need a signed-in pharmacist and answer 401 otherwise. A pha
 | Pharmacist stock page | `GET /pharmacies/:id/stock` | Page reads `db.pharmacy_stock`; switch to this. |
 | Medicine picker in the add-batch dialog | `GET /medicines?q=&limit=` | `q` needs at least 2 characters; `limit` is at most 50. |
 
+## Pharmacies and on-duty shifts
+
+Reading is public. Editing a pharmacy or its shifts needs its signed-in owner (401, or 403 for someone else's pharmacy).
+
+| Frontend function or page | Endpoint | What to change |
+| --- | --- | --- |
+| Pharmacy page | `GET /pharmacies/:id` | Replaces `pharmacyDirectory()` + `ratingCount()` + `dutyShift()`. It returns `rating_count`, `is_on_duty_now` and `next_shift` (the shift running now, or the next one). |
+| Map, pharmacy list | `GET /pharmacies?wilaya=&commune=&lat=&lng=&limit=` | Send `lat` and `lng` together to get the closest first, with `distance_m` on each row. `limit` is 100 by default, 200 max. |
+| "De garde" filter | `GET /pharmacies?on_duty=true` | Only the pharmacies on duty right now. Replaces `onDutyNow()` and the rotas from `seed.ts`. |
+| Pharmacist edits the pharmacy | `PATCH /pharmacies/:id` | Send only what changed: `name`, `address`, `phone`, `location` (`{ lat, lng }`), `opening_hours`. Wilaya and commune can't change. |
+| Pharmacist's shift list | `GET /pharmacies/:id/shifts` | Shifts that aren't over yet, soonest first. |
+| Add a shift | `POST /pharmacies/:id/shifts` | Send `{ duty_date, shift_type, starts_at, ends_at, notes? }`. `shift_type` is `night`, `weekend` or `holiday`; times are ISO with a timezone. One shift of each type per day (409 `unique_violation`). |
+| Remove a shift | `DELETE /shifts/:id` | Returns the deleted shift. |
+
 ## Still missing on the backend
 
 These pages can't move off the mock yet:
 
-- **Patient search, map and pharmacy pages.** They read `db.medicines`, `db.pharmacies` and `db.pharmacy_stock`. `/medicines` and the stock list need a pharmacist sign-in, so patients need public endpoints for search and pharmacy details.
+- **Patient medicine search.** Search results and "which pharmacy has it" still read `db.medicines` and `db.pharmacy_stock`. `/medicines` and the stock list need a pharmacist sign-in, so patients need a public search endpoint (Database task).
 - **`logSearch()`.** There's no endpoint for the search log.
 - **CORS** (see "Before you start").
 
@@ -116,7 +130,7 @@ Some pharmacist routes still have `TODO` notes from before sign-in existed: the 
 ## Suggested order
 
 1. Add CORS on the backend and the `api()` helper on the frontend.
-2. Sign-in and stock, so the pharmacist side works end to end.
+2. Sign-in, stock and the pharmacy pages, so the pharmacist side works end to end.
 3. Reservations, then payments.
 4. Alerts, prescriptions and ratings.
 5. Delete the mock store and the Next.js payment routes once nothing uses them.
