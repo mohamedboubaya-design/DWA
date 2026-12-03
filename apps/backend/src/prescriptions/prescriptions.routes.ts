@@ -1,5 +1,6 @@
-import express, { Router } from "express";
+import express, { Router, type RequestHandler } from "express";
 import { z } from "zod";
+import { signedInUser } from "../auth/session";
 import { ApiError } from "../errors";
 import { isAlgerianMobile, normalizePhone } from "../phone";
 import type { LocalImageStore } from "../storage/images";
@@ -18,7 +19,6 @@ const uploadBody = z.object({
 
 const responseBody = z.object({
   pharmacy_id: z.uuid(),
-  pharmacist_id: z.uuid(),
   availability_status: z.enum(["available", "partial", "unavailable"]),
   response_notes: z.string().trim().max(500).optional(),
   referred_pharmacy_id: z.uuid().nullish(),
@@ -40,7 +40,7 @@ export function prescriptionUploadRouter(service: PrescriptionService): Router {
   return router;
 }
 
-export function prescriptionsRouter(service: PrescriptionService): Router {
+export function prescriptionsRouter(service: PrescriptionService, signedIn: RequestHandler): Router {
   const router = Router();
 
   // GET has no body, so the phone comes in the query, like for alerts
@@ -56,19 +56,18 @@ export function prescriptionsRouter(service: PrescriptionService): Router {
     res.json(await service.close(id, body.phone));
   });
 
-  // TODO: only the pharmacy's own pharmacist, once Backend 1's auth middleware is merged.
-  router.get("/pharmacies/:id/prescriptions", async (req, res) => {
+  router.get("/pharmacies/:id/prescriptions", signedIn, async (req, res) => {
     const { id } = idParam.parse(req.params);
-    res.json(await service.inbox(id));
+    res.json(await service.inbox(signedInUser(req), id));
   });
 
-  router.post("/prescriptions/:id/responses", async (req, res) => {
+  router.post("/prescriptions/:id/responses", signedIn, async (req, res) => {
     const { id } = idParam.parse(req.params);
     const body = responseBody.parse(req.body);
     const response = await service.respond({
       prescriptionId: id,
       pharmacyId: body.pharmacy_id,
-      pharmacistId: body.pharmacist_id,
+      pharmacistId: signedInUser(req).id,
       status: body.availability_status,
       notes: body.response_notes,
       referredPharmacyId: body.referred_pharmacy_id ?? undefined,

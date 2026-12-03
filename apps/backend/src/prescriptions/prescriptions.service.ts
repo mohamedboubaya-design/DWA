@@ -4,6 +4,7 @@ import { withTransaction } from "../db";
 import { ApiError } from "../errors";
 import { findOrCreatePatient } from "../patients";
 import { decodeImage, EXTENSION, type ImageStore } from "../storage/images";
+import { assertOwnsPharmacy, type SessionUser } from "../auth/session";
 
 export type PrescriptionStatus = "uploaded" | "answered" | "closed";
 export type Availability = "available" | "partial" | "unavailable";
@@ -120,7 +121,8 @@ export class PrescriptionService {
    * No patient phone or name in it: the pharmacist answers through dwa, and
    * the patient decides whether to go.
    */
-  async inbox(pharmacyId: string) {
+  async inbox(user: SessionUser, pharmacyId: string) {
+    await assertOwnsPharmacy(this.pool, user, pharmacyId);
     const pharmacy = await this.pool.query<{ wilaya: string }>("SELECT wilaya FROM pharmacies WHERE id = $1", [pharmacyId]);
     if (pharmacy.rowCount === 0) throw new ApiError(404, "not_found", `Pharmacy ${pharmacyId} not found`);
 
@@ -171,7 +173,6 @@ export class PrescriptionService {
         [input.pharmacyId],
       );
       if (pharmacy.rowCount === 0) throw new ApiError(404, "not_found", `Pharmacy ${input.pharmacyId} not found`);
-      // TODO: take the pharmacist from the login once Backend 1's auth middleware is merged.
       if (pharmacy.rows[0].owner_id !== input.pharmacistId) {
         throw new ApiError(403, "forbidden", "Only the pharmacy's pharmacist can answer for it");
       }

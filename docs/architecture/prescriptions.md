@@ -119,13 +119,14 @@ sequenceDiagram
 | `FILES_SECRET`              | without Supabase: signs local links. If empty, a random one is made at start, so links die on restart. |
 | `UPLOADS_DIR`               | without Supabase: default `apps/backend/.uploads/` (in `.gitignore`). |
 
+## Who can do what
+
+The inbox and answering need the pharmacy owner's login (401 without it, 403
+for another pharmacy). The pharmacist on an answer is taken from the login,
+never from the request body.
+
 ## Known gaps
 
-- **No real auth for pharmacists yet.** The inbox takes the pharmacy id from
-  the URL, and an answer checks that `pharmacist_id` owns the pharmacy, but
-  nothing proves the caller *is* that pharmacist. Both must use Backend 1's
-  login once it's merged (TODOs in the code). Until then the inbox should not
-  be deployed publicly.
 - **No SMS when a pharmacy answers.** The job queue is in the alerts PR (#5);
   once both are merged, answering should queue a `notify` job.
 - **Images are kept forever.** A daily job should delete images of

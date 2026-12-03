@@ -7,8 +7,8 @@ This guide covers what is on `main` today: reservations, payments, alerts, presc
 ## Before you start
 
 - **API URL**: `NEXT_PUBLIC_API_URL` in `apps/frontend/.env.local`, default `http://localhost:4000`. Start the API with `npm run dev` in `apps/backend`.
-- **CORS is not set up yet** in `apps/backend/src/app.ts`. Until it is, the browser blocks every call from `http://localhost:3000`. It has to allow that origin with `credentials: true`, because sign-in uses a cookie.
-- **Cookies**: sign-in sets an httpOnly cookie, `dwa_session`. Send `credentials: "include"` on every request, or pharmacist pages will get 401.
+- **CORS** allows `FRONTEND_URL` (default `http://localhost:3000`) with credentials. If the frontend runs on another address, set `FRONTEND_URL` in the backend's `.env`.
+- **Cookies**: sign-in sets an httpOnly cookie, `dwa_session`. Send `credentials: "include"` on every request. Everything the pharmacy does (its inboxes, confirming, answering, stock) answers 401 without it, and 403 for another pharmacy.
 - **Errors** always come back as `{ "error": "<code>", "message": "..." }`. The codes are the same as `DbErrorCode` in `apps/frontend/src/lib/db/errors.ts`, so the error messages on the pages keep working. Bad input is `400 validation_failed`.
 - **Field names are snake_case** on the backend. The frontend already uses them, except `withDeposit` in `reserve()`.
 - **Patients have no account.** Every patient call carries their phone number (from guest history), and the backend checks that it matches. GET requests put it in the query: `?phone=0555123456`.
@@ -36,12 +36,13 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 | Frontend function | Endpoint | What to change |
 | --- | --- | --- |
 | `reserve()` | `POST /reservations` | Body: `pharmacy_id, medicine_id, quantity, full_name, phone, with_deposit`. Rename `withDeposit` to `with_deposit`. Returns 201 and the reservation. |
-| `advanceReservation(id, to)` | `PATCH /reservations/:id` | Send `{ status: to }`, where `to` is `confirmed_held` or `ready_for_pickup`. |
-| `closeReservation(id, to)` | `POST /reservations/:id/close` | Send `{ status: to }`, where `to` is `completed` or `cancelled`. |
+| `advanceReservation(id, to)` | `PATCH /reservations/:id` | Pharmacist only. Send `{ status: to }`, where `to` is `confirmed_held` or `ready_for_pickup`. |
+| `closeReservation(id, to)` from the inbox | `POST /reservations/:id/close` | Pharmacist only. Send `{ status: to }`, where `to` is `completed` or `cancelled`. |
+| `closeReservation(id, "cancelled")` on the patient's reservation page | `POST /reservations/:id/cancel` | Send `{ phone }` from guest history. A wrong phone gives 404. |
 | `sweepExpiredReservations()` | none | Delete it. The backend worker (`npm run worker`) expires holds on its own. |
-| `maxReservable()`, `pickBatch()` | none | The backend picks the batch itself. The page only needs stock numbers, which wait for a public search endpoint (see "Still missing"). |
+| `maxReservable()`, `pickBatch()` | none | The backend picks the batch itself. Take the stock numbers from `GET /search` instead. |
 | Reservation page, guest history | `GET /reservations/:id` | Pages read `db.reservations`; switch to this. |
-| Pharmacist dashboard list | `GET /pharmacies/:id/reservations?status=` | `status` is optional, a comma list (`pending,confirmed_held`). Without it you get the active ones. |
+| Pharmacist dashboard list | `GET /pharmacies/:id/reservations?status=` | Pharmacist only. `status` is optional, a comma list (`pending,confirmed_held`). Without it you get the active ones. |
 
 ## Payments (Chargily deposit)
 
@@ -74,9 +75,9 @@ One endpoint creates both kinds; the `type` field picks which.
 | `submitPrescription(input)` | `POST /prescriptions` | Send `{ phone, full_name?, wilaya, notes?, image }`, where `image` is the photo as a `data:` URL. Save the returned `id` in guest history. |
 | Patient's prescription page | `GET /prescriptions/:id?phone=` | Pages read `db.prescriptions` and `db.prescription_responses`; switch to this. It returns the answers too. |
 | `closePrescription(id)` | `PATCH /prescriptions/:id` | Send `{ phone, status: "closed" }`. |
-| Pharmacist inbox | `GET /pharmacies/:id/prescriptions` | Each one has an `image_url` that works for a few minutes. |
+| Pharmacist inbox | `GET /pharmacies/:id/prescriptions` | Pharmacist only. Each one has an `image_url` that works for a few minutes. |
 | `prescriptionImageUrl(path)` | none | Delete it and use `image_url` from the list above. |
-| `respondToPrescription(input)` | `POST /prescriptions/:id/responses` | Send `{ pharmacy_id, pharmacist_id, availability_status, response_notes?, referred_pharmacy_id? }`. `availability_status` is `available`, `partial` or `unavailable`. |
+| `respondToPrescription(input)` | `POST /prescriptions/:id/responses` | Pharmacist only. Send `{ pharmacy_id, availability_status, response_notes?, referred_pharmacy_id? }`; the pharmacist is taken from the login, so drop `pharmacist_id`. `availability_status` is `available`, `partial` or `unavailable`. |
 
 ## Ratings
 
@@ -117,19 +118,19 @@ Reading is public. Editing a pharmacy or its shifts needs its signed-in owner (4
 | Add a shift | `POST /pharmacies/:id/shifts` | Send `{ duty_date, shift_type, starts_at, ends_at, notes? }`. `shift_type` is `night`, `weekend` or `holiday`; times are ISO with a timezone. One shift of each type per day (409 `unique_violation`). |
 | Remove a shift | `DELETE /shifts/:id` | Returns the deleted shift. |
 
-## Still missing on the backend
+## Medicine search and demand
 
-These pages can't move off the mock yet:
+These are Mohamed's endpoints; the details are in `apps/backend/README.md`.
 
-- **Patient medicine search.** Search results and "which pharmacy has it" still read `db.medicines` and `db.pharmacy_stock`. `/medicines` and the stock list need a pharmacist sign-in, so patients need a public search endpoint (Database task).
-- **`logSearch()`.** There's no endpoint for the search log.
-- **CORS** (see "Before you start").
-
-Some pharmacist routes still have `TODO` notes from before sign-in existed: the reservation list, the prescription inbox and `pharmacist_id` in prescription responses. The middleware is merged now (`requirePharmacist`), so they can be locked down, and `pharmacist_id` can come from the session instead of the browser.
+| Frontend function or page | Endpoint | What to change |
+| --- | --- | --- |
+| Search page, command search, "which pharmacy has it" | `GET /search?q=` | Public. Optional `lat` and `lng` together, `radius_m`, `wilaya`, `commune`, `in_stock`, `on_duty`, `chifa`, `prescription_only`, `allow_equivalents`, `limit`, `offset`. Replaces reading `db.medicines` and `db.pharmacy_stock`. |
+| `logSearch()` | `POST /search/log` | Send `{ raw_query, wilaya?, medicine_id?, lat?, lng?, results_count, found_in_stock }`. |
+| Demand panel on the dashboard | `GET /analytics/demand`, `/analytics/demand/summary`, `/analytics/demand/trends` | Pharmacist only. |
 
 ## Suggested order
 
-1. Add CORS on the backend and the `api()` helper on the frontend.
+1. Add the `api()` helper on the frontend.
 2. Sign-in, stock and the pharmacy pages, so the pharmacist side works end to end.
 3. Reservations, then payments.
 4. Alerts, prescriptions and ratings.

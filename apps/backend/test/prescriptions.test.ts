@@ -10,6 +10,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { createApp } from "../src/app";
 import { createPool } from "../src/db";
 import { LocalImageStore } from "../src/storage/images";
+import { sessionCookieFor } from "./helpers";
 
 const PNG_1PX = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -27,10 +28,13 @@ let dir: string;
 // three pharmacies: two in Alger (A, B), one in Oran (C), each with its own pharmacist
 const fx = { owners: [] as string[], A: "", B: "", C: "" };
 
-async function api(method: string, route: string, body?: unknown): Promise<{ status: number; body: any }> {
+async function api(method: string, route: string, body?: unknown, cookie?: string): Promise<{ status: number; body: any }> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (cookie) headers.cookie = cookie;
   const res = await fetch(baseUrl + route, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, body: await res.json() };
@@ -45,13 +49,16 @@ async function uploaded(extra: Record<string, unknown> = {}): Promise<string> {
   return res.body.id;
 }
 
+/** The login of the pharmacist who owns pharmacy A, B or C. */
+const loginOf = (pharmacy: "A" | "B" | "C") => sessionCookieFor(fx.owners[["A", "B", "C"].indexOf(pharmacy)]);
+
 const answer = (rxId: string, pharmacy: "A" | "B" | "C", extra: Record<string, unknown> = {}) =>
-  api("POST", `/prescriptions/${rxId}/responses`, {
-    pharmacy_id: fx[pharmacy],
-    pharmacist_id: fx.owners[["A", "B", "C"].indexOf(pharmacy)],
-    availability_status: "available",
-    ...extra,
-  });
+  api(
+    "POST",
+    `/prescriptions/${rxId}/responses`,
+    { pharmacy_id: fx[pharmacy], availability_status: "available", ...extra },
+    loginOf(pharmacy),
+  );
 
 const patientView = (rxId: string, phone = PHONE) => api("GET", `/prescriptions/${rxId}?phone=${encodeURIComponent(phone)}`);
 
@@ -174,7 +181,7 @@ describe("the pharmacist's inbox", () => {
     const closed = await uploaded();
     await api("PATCH", `/prescriptions/${closed}`, { phone: PHONE, status: "closed" });
 
-    const res = await api("GET", `/pharmacies/${fx.A}/prescriptions`);
+    const res = await api("GET", `/pharmacies/${fx.A}/prescriptions`, undefined, loginOf("A"));
     const ids = res.body.map((rx: { id: string }) => rx.id);
     assert.ok(ids.includes(algiers));
     assert.ok(!ids.includes(oran), "another wilaya");
@@ -189,7 +196,7 @@ describe("the pharmacist's inbox", () => {
 
   test("the wilaya match ignores upper/lower case", async () => {
     const id = await uploaded({ wilaya: "ALGER" });
-    const res = await api("GET", `/pharmacies/${fx.B}/prescriptions`);
+    const res = await api("GET", `/pharmacies/${fx.B}/prescriptions`, undefined, loginOf("B"));
     assert.ok(res.body.some((rx: { id: string }) => rx.id === id));
   });
 
@@ -197,8 +204,8 @@ describe("the pharmacist's inbox", () => {
     const id = await uploaded();
     await answer(id, "A");
 
-    const forA = (await api("GET", `/pharmacies/${fx.A}/prescriptions`)).body.find((rx: { id: string }) => rx.id === id);
-    const forB = (await api("GET", `/pharmacies/${fx.B}/prescriptions`)).body.find((rx: { id: string }) => rx.id === id);
+    const forA = (await api("GET", `/pharmacies/${fx.A}/prescriptions`, undefined, loginOf("A"))).body.find((rx: { id: string }) => rx.id === id);
+    const forB = (await api("GET", `/pharmacies/${fx.B}/prescriptions`, undefined, loginOf("B"))).body.find((rx: { id: string }) => rx.id === id);
     assert.equal(forA.answered_by_us, true);
     assert.equal(forB.answered_by_us, false);
     assert.equal(forB.responses_count, 1);
@@ -241,12 +248,22 @@ describe("the pharmacist answers", () => {
 
   test("only the pharmacy's own pharmacist can answer for it", async () => {
     const id = await uploaded();
-    const res = await api("POST", `/prescriptions/${id}/responses`, {
-      pharmacy_id: fx.A,
-      pharmacist_id: fx.owners[1],
-      availability_status: "available",
-    });
+    // B's pharmacist tries to answer in A's name, even sending A's owner as pharmacist_id
+    const res = await api(
+      "POST",
+      `/prescriptions/${id}/responses`,
+      { pharmacy_id: fx.A, pharmacist_id: fx.owners[0], availability_status: "available" },
+      loginOf("B"),
+    );
     assert.equal(res.status, 403);
+  });
+
+  test("answering and the inbox need a signed-in pharmacist", async () => {
+    const id = await uploaded();
+    const answerRes = await api("POST", `/prescriptions/${id}/responses`, { pharmacy_id: fx.A, availability_status: "available" });
+    assert.equal(answerRes.status, 401);
+    assert.equal((await api("GET", `/pharmacies/${fx.A}/prescriptions`)).status, 401);
+    assert.equal((await api("GET", `/pharmacies/${fx.A}/prescriptions`, undefined, loginOf("B"))).status, 403);
   });
 
   test("referral rules: not to yourself, not when you have everything, not to a pharmacy that doesn't exist", async () => {

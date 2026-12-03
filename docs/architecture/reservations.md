@@ -109,11 +109,16 @@ transaction is rolled back.
 6. **Error format.** `{ "error": code, "message": text }`, with the same
    codes as the frontend's `DbErrorCode`.
 
+## Who can do what
+
+The pharmacy's inbox (`GET /pharmacies/:id/reservations`), confirming,
+marking ready and closing all need the pharmacy owner's login: 401 without
+it, 403 for another pharmacy. The patient has no account, so they cancel
+with `POST /reservations/:id/cancel` and their phone number; a wrong phone
+gives the same 404 as a wrong id.
+
 ## Known gaps
 
-- `GET /pharmacies/:id/reservations` has no access check yet; it returns
-  pickup codes. It must be limited to the pharmacy owner once the auth
-  middleware (Backend 1) exists.
 - Completing a reservation does not ask for the pickup code yet. The
   frontend does not send it today.
 - The pickup code uses `random()`, which is not cryptographically secure.

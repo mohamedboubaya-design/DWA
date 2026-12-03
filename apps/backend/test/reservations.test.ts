@@ -10,20 +10,27 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { createApp } from "../src/app";
 import { createPool } from "../src/db";
 import { expireDueReservations } from "../src/reservations/expiry";
+import { sessionCookieFor } from "./helpers";
 
 const pool = createPool();
 let server: Server;
 let baseUrl: string;
+
+/** The test pharmacist's login, for the pharmacy's own actions. */
+const owner = () => sessionCookieFor(fx.ownerId);
 
 const fx = { ownerId: "", pharmacyId: "", medicineId: "", batchSoon: "", batchLater: "" };
 const PHONE = "0661 23 45 67";
 const PHONE_STORED = "+213661234567";
 
 // Response bodies are JSON checked field by field in each test, so `any` is fine here.
-async function api(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+async function api(method: string, path: string, body?: unknown, cookie?: string): Promise<{ status: number; body: any }> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (cookie) headers.cookie = cookie;
   const res = await fetch(baseUrl + path, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, body: await res.json() };
@@ -190,13 +197,13 @@ describe("reservation lifecycle", () => {
   test("pending → confirmed → ready → completed takes the boxes out of stock", async () => {
     const { body: created } = await reserve({ quantity: 2 });
 
-    const confirmed = await api("PATCH", `/reservations/${created.id}`, { status: "confirmed_held" });
+    const confirmed = await api("PATCH", `/reservations/${created.id}`, { status: "confirmed_held" }, owner());
     assert.equal(confirmed.body.status, "confirmed_held");
 
-    const ready = await api("PATCH", `/reservations/${created.id}`, { status: "ready_for_pickup" });
+    const ready = await api("PATCH", `/reservations/${created.id}`, { status: "ready_for_pickup" }, owner());
     assert.equal(ready.body.status, "ready_for_pickup");
 
-    const completed = await api("POST", `/reservations/${created.id}/close`, { status: "completed" });
+    const completed = await api("POST", `/reservations/${created.id}/close`, { status: "completed" }, owner());
     assert.equal(completed.status, 200);
     assert.equal(completed.body.status, "completed");
     assert.deepEqual(await stock(fx.batchSoon), { total_quantity: 1, reserved_quantity: 0 });
@@ -204,7 +211,7 @@ describe("reservation lifecycle", () => {
 
   test("cancelling gives the boxes back", async () => {
     const { body: created } = await reserve({ quantity: 2 });
-    const res = await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" });
+    const res = await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" }, owner());
 
     assert.equal(res.body.status, "cancelled");
     assert.deepEqual(await stock(fx.batchSoon), { total_quantity: 3, reserved_quantity: 0 });
@@ -213,23 +220,23 @@ describe("reservation lifecycle", () => {
   test("illegal transitions return 409 and change nothing", async () => {
     const { body: created } = await reserve();
 
-    const skip = await api("PATCH", `/reservations/${created.id}`, { status: "ready_for_pickup" });
+    const skip = await api("PATCH", `/reservations/${created.id}`, { status: "ready_for_pickup" }, owner());
     assert.equal(skip.status, 409);
     assert.equal(skip.body.error, "illegal_transition");
 
-    const early = await api("POST", `/reservations/${created.id}/close`, { status: "completed" });
+    const early = await api("POST", `/reservations/${created.id}/close`, { status: "completed" }, owner());
     assert.equal(early.status, 409);
     assert.deepEqual(await stock(fx.batchSoon), { total_quantity: 3, reserved_quantity: 1 });
 
-    await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" });
-    const again = await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" });
+    await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" }, owner());
+    const again = await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" }, owner());
     assert.equal(again.status, 409);
     assert.deepEqual(await stock(fx.batchSoon), { total_quantity: 3, reserved_quantity: 0 });
   });
 
   test("PATCH only accepts the two forward steps", async () => {
     const { body: created } = await reserve();
-    const res = await api("PATCH", `/reservations/${created.id}`, { status: "completed" });
+    const res = await api("PATCH", `/reservations/${created.id}`, { status: "completed" }, owner());
     assert.equal(res.status, 400);
   });
 
@@ -250,7 +257,7 @@ describe("reservation lifecycle", () => {
     await pool.query("UPDATE reservations SET hold_expires_at = now() - interval '1 minute' WHERE id = $1", [created.id]);
     await expireDueReservations(pool);
 
-    const res = await api("POST", `/reservations/${created.id}/close`, { status: "completed" });
+    const res = await api("POST", `/reservations/${created.id}/close`, { status: "completed" }, owner());
     assert.equal(res.status, 409);
     assert.equal(res.body.error, "illegal_transition");
   });
@@ -258,8 +265,8 @@ describe("reservation lifecycle", () => {
   test("unknown reservations are 404", async () => {
     const id = "00000000-0000-4000-8000-000000000000";
     assert.equal((await api("GET", `/reservations/${id}`)).status, 404);
-    assert.equal((await api("PATCH", `/reservations/${id}`, { status: "confirmed_held" })).status, 404);
-    assert.equal((await api("POST", `/reservations/${id}/close`, { status: "cancelled" })).status, 404);
+    assert.equal((await api("PATCH", `/reservations/${id}`, { status: "confirmed_held" }, owner())).status, 404);
+    assert.equal((await api("POST", `/reservations/${id}/close`, { status: "cancelled" }, owner())).status, 404);
   });
 });
 
@@ -277,15 +284,56 @@ describe("reading reservations", () => {
   test("the pharmacy inbox lists active reservations by default", async () => {
     const { body: kept } = await reserve();
     const { body: dropped } = await reserve();
-    await api("POST", `/reservations/${dropped.id}/close`, { status: "cancelled" });
+    await api("POST", `/reservations/${dropped.id}/close`, { status: "cancelled" }, owner());
 
-    const active = await api("GET", `/pharmacies/${fx.pharmacyId}/reservations`);
+    const active = await api("GET", `/pharmacies/${fx.pharmacyId}/reservations`, undefined, owner());
     assert.deepEqual(active.body.map((r: { id: string }) => r.id), [kept.id]);
 
-    const cancelled = await api("GET", `/pharmacies/${fx.pharmacyId}/reservations?status=cancelled`);
+    const cancelled = await api("GET", `/pharmacies/${fx.pharmacyId}/reservations?status=cancelled`, undefined, owner());
     assert.deepEqual(cancelled.body.map((r: { id: string }) => r.id), [dropped.id]);
 
-    const bad = await api("GET", `/pharmacies/${fx.pharmacyId}/reservations?status=lost`);
+    const bad = await api("GET", `/pharmacies/${fx.pharmacyId}/reservations?status=lost`, undefined, owner());
     assert.equal(bad.status, 400);
+  });
+});
+
+describe("who can change a reservation", () => {
+  test("the pharmacy's actions need its signed-in owner", async () => {
+    const { body: created } = await reserve();
+    const other = await pool.query(
+      `INSERT INTO users (email, password_hash, role, full_name)
+       VALUES ('reservations-test-other@dwa.test', '!', 'pharmacist', 'Other Owner') RETURNING id`,
+    );
+    const stranger = sessionCookieFor(other.rows[0].id);
+    try {
+      assert.equal((await api("PATCH", `/reservations/${created.id}`, { status: "confirmed_held" })).status, 401);
+      assert.equal((await api("PATCH", `/reservations/${created.id}`, { status: "confirmed_held" }, stranger)).status, 403);
+      assert.equal((await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" })).status, 401);
+      assert.equal((await api("GET", `/pharmacies/${fx.pharmacyId}/reservations`)).status, 401);
+      assert.equal((await api("GET", `/pharmacies/${fx.pharmacyId}/reservations`, undefined, stranger)).status, 403);
+    } finally {
+      await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" }, owner());
+      await pool.query("DELETE FROM users WHERE id = $1", [other.rows[0].id]);
+    }
+  });
+
+  test("the patient cancels with their phone, and the boxes come back", async () => {
+    const { body: created } = await reserve();
+    const before = await pool.query("SELECT reserved_quantity FROM pharmacy_stock WHERE id = $1", [created.stock_id]);
+
+    // a different phone looks like a wrong id
+    assert.equal((await api("POST", `/reservations/${created.id}/cancel`, { phone: "0550 11 11 11" })).status, 404);
+
+    const res = await api("POST", `/reservations/${created.id}/cancel`, { phone: PHONE });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.status, "cancelled");
+    const after = await pool.query("SELECT reserved_quantity FROM pharmacy_stock WHERE id = $1", [created.stock_id]);
+    assert.equal(after.rows[0].reserved_quantity, before.rows[0].reserved_quantity - 1);
+  });
+
+  test("a patient can't cancel a reservation that is already over", async () => {
+    const { body: created } = await reserve();
+    await api("POST", `/reservations/${created.id}/close`, { status: "cancelled" }, owner());
+    assert.equal((await api("POST", `/reservations/${created.id}/cancel`, { phone: PHONE })).status, 409);
   });
 });

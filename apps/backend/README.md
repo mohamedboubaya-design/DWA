@@ -48,9 +48,10 @@ the API validates input, picks the batch and maps database errors to HTTP codes.
 |--------|------------------------------------|-----------------------------------------------------------------------|
 | POST   | `/reservations`                    | `pharmacy_id, medicine_id, quantity (1-5), full_name, phone, with_deposit` |
 | GET    | `/reservations/:id`                | reservation with pharmacy, medicine and batch                         |
-| GET    | `/pharmacies/:id/reservations`     | `?status=a,b` (defaults to the three active statuses)                 |
-| PATCH  | `/reservations/:id`                | `status: confirmed_held \| ready_for_pickup`                          |
-| POST   | `/reservations/:id/close`          | `status: completed \| cancelled`                                      |
+| GET    | `/pharmacies/:id/reservations`     | `?status=a,b` (defaults to the three active statuses). Owner only     |
+| PATCH  | `/reservations/:id`                | `status: confirmed_held \| ready_for_pickup`. Owner only              |
+| POST   | `/reservations/:id/close`          | `status: completed \| cancelled`. Owner only                          |
+| POST   | `/reservations/:id/cancel`         | `phone`: the patient cancels their own reservation                    |
 
 Status flow:
 
@@ -246,8 +247,8 @@ refer them to another pharmacy.
 | POST   | `/prescriptions`                | `phone, wilaya, image` (data URL, JPEG/PNG/WebP, 5 MB), optional `notes, full_name` |
 | GET    | `/prescriptions/:id`            | `?phone=`; the prescription, an image link, every answer          |
 | PATCH  | `/prescriptions/:id`            | `phone, status: closed`                                             |
-| GET    | `/pharmacies/:id/prescriptions` | the pharmacist's inbox: open, same wilaya, last 7 days              |
-| POST   | `/prescriptions/:id/responses`  | `pharmacy_id, pharmacist_id, availability_status, response_notes?, referred_pharmacy_id?` |
+| GET    | `/pharmacies/:id/prescriptions` | the pharmacist's inbox: open, same wilaya, last 7 days. Owner only  |
+| POST   | `/prescriptions/:id/responses`  | `pharmacy_id, availability_status, response_notes?, referred_pharmacy_id?`. Owner only; the pharmacist comes from the login |
 
 Status: `uploaded` → `answered` (first answer) → `closed` (by the patient).
 

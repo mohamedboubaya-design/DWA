@@ -6,18 +6,25 @@ import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { createApp } from "../src/app";
 import { createPool } from "../src/db";
+import { sessionCookieFor } from "./helpers";
 
 const pool = createPool();
 let server: Server;
 let baseUrl: string;
+/** The test pharmacist's login, for the pharmacy's own actions. */
+const owner = () => sessionCookieFor(fx.ownerId);
+
 const fx = { ownerId: "", pharmacyId: "", emptyPharmacyId: "", medicineId: "", batchId: "" };
 const PHONE = "0773 44 55 66";
 const PHONE_STORED = "+213773445566";
 
-async function api(method: string, route: string, body?: unknown): Promise<{ status: number; body: any }> {
+async function api(method: string, route: string, body?: unknown, cookie?: string): Promise<{ status: number; body: any }> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (cookie) headers.cookie = cookie;
   const res = await fetch(baseUrl + route, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, body: await res.json() };
@@ -35,14 +42,14 @@ async function reservation(until: "pending_payment" | "confirmed_held" | "ready_
   assert.equal(res.status, 201, JSON.stringify(res.body));
   const id = res.body.id as string;
   if (until === "cancelled") {
-    await api("POST", `/reservations/${id}/close`, { status: "cancelled" });
+    await api("POST", `/reservations/${id}/close`, { status: "cancelled" }, owner());
     return id;
   }
   for (const step of ["confirmed_held", "ready_for_pickup"] as const) {
     if (until === "pending_payment" || (until === "confirmed_held" && step === "ready_for_pickup")) break;
-    await api("PATCH", `/reservations/${id}`, { status: step });
+    await api("PATCH", `/reservations/${id}`, { status: step }, owner());
   }
-  if (until === "completed") await api("POST", `/reservations/${id}/close`, { status: "completed" });
+  if (until === "completed") await api("POST", `/reservations/${id}/close`, { status: "completed" }, owner());
   return id;
 }
 

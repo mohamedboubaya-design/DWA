@@ -71,18 +71,19 @@ export function createApp(pool: Pool, options: AppOptions = {}) {
     res.json({ ok: true });
   });
 
+  // `signedIn` is the check to add to any route that only a pharmacist may call.
+  const secret = sessionSecret();
+  const signedIn = requirePharmacist(pool, secret);
+
   app.use(searchRouter(new SearchService(pool)));
-  app.use(reservationsRouter(new ReservationService(pool)));
+  app.use(reservationsRouter(new ReservationService(pool), signedIn));
   app.use(alertsRouter(new AlertService(pool)));
   app.use(paymentsRouter(payments));
   app.use(ratingsRouter(new RatingService(pool)));
-  app.use(prescriptionsRouter(prescriptions));
+  app.use(prescriptionsRouter(prescriptions, signedIn));
   if (images instanceof LocalImageStore) app.use(localFilesRouter(images));
 
-  // Pharmacist accounts and the dashboard's stock. `signedIn` is the check to
-  // add to any route that only a pharmacist may call.
-  const secret = sessionSecret();
-  const signedIn = requirePharmacist(pool, secret);
+  // Pharmacist accounts and the dashboard
   app.use(authRouter(pool, secret, signedIn, licences));
   app.use(stockRouter(new StockService(pool), signedIn));
   app.use(pharmaciesRouter(new PharmacyService(pool), signedIn));

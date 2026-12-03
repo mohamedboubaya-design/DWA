@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import type { Pool } from "pg";
 import { createApp } from "../src/app";
 import { SESSION_COOKIE } from "../src/auth/session";
+import { sessionSecret, signToken } from "../src/auth/token";
 import type { ImageStore, StoredType } from "../src/storage/images";
 
 export const PASSWORD = "a-long-password";
@@ -139,3 +140,6 @@ export function testAccounts(file: string) {
     },
   };
 }
+
+/** A session cookie for a pharmacist the test put straight into the database. */
+export const sessionCookieFor = (userId: string) => `${SESSION_COOKIE}=${signToken(userId, sessionSecret(), 3600)}`;

@@ -1,5 +1,6 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
+import { signedInUser } from "../auth/session";
 import { isAlgerianMobile, normalizePhone } from "../phone";
 import { ACTIVE_STATUSES, ReservationService, type ReservationStatus } from "./reservations.service";
 
@@ -18,6 +19,7 @@ const createBody = z.object({
 
 const advanceBody = z.object({ status: z.enum(["confirmed_held", "ready_for_pickup"]) });
 const closeBody = z.object({ status: z.enum(["completed", "cancelled"]) });
+const cancelBody = z.object({ phone: z.string().refine(isAlgerianMobile, "must be an Algerian mobile number") });
 
 const statusList = z
   .string()
@@ -31,7 +33,11 @@ const statusList = z
     return picked as ReservationStatus[];
   });
 
-export function reservationsRouter(service: ReservationService): Router {
+/**
+ * Patients create, read and cancel their reservation with its id (and their
+ * phone to cancel). Everything the pharmacy does needs its signed-in owner.
+ */
+export function reservationsRouter(service: ReservationService, signedIn: RequestHandler): Router {
   const router = Router();
 
   router.post("/reservations", async (req, res) => {
@@ -52,23 +58,28 @@ export function reservationsRouter(service: ReservationService): Router {
     res.json(await service.get(id));
   });
 
-  // TODO: restrict to the pharmacy's owner once Backend 1's auth middleware is merged.
-  router.get("/pharmacies/:id/reservations", async (req, res) => {
+  router.get("/pharmacies/:id/reservations", signedIn, async (req, res) => {
     const { id } = idParam.parse(req.params);
     const statuses = statusList.parse(req.query.status);
-    res.json(await service.listForPharmacy(id, statuses));
+    res.json(await service.listForPharmacy(signedInUser(req), id, statuses));
   });
 
-  router.patch("/reservations/:id", async (req, res) => {
+  router.patch("/reservations/:id", signedIn, async (req, res) => {
     const { id } = idParam.parse(req.params);
     const { status } = advanceBody.parse(req.body);
-    res.json(await service.advance(id, status));
+    res.json(await service.advance(signedInUser(req), id, status));
   });
 
-  router.post("/reservations/:id/close", async (req, res) => {
+  router.post("/reservations/:id/close", signedIn, async (req, res) => {
     const { id } = idParam.parse(req.params);
     const { status } = closeBody.parse(req.body);
-    res.json(await service.close(id, status));
+    res.json(await service.close(signedInUser(req), id, status));
+  });
+
+  router.post("/reservations/:id/cancel", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { phone } = cancelBody.parse(req.body);
+    res.json(await service.cancelByPatient(id, normalizePhone(phone)));
   });
 
   return router;
