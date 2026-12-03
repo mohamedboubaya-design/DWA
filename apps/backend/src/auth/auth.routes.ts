@@ -30,7 +30,7 @@ const hours = z
   .regex(/^(closed|\d{2}:\d{2}-\d{2}:\d{2})$/, 'use "HH:MM-HH:MM" or "closed"');
 
 // Same shape as the seed: { mon_fri, sat, sun }, and per-day keys are allowed too.
-const openingHours = z.strictObject({
+export const openingHours = z.strictObject({
   mon_fri: hours.optional(),
   mon: hours.optional(),
   tue: hours.optional(),

@@ -18,6 +18,8 @@ import { ReservationService } from "./reservations/reservations.service";
 import { stockRouter } from "./stock/stock.routes";
 import { StockService } from "./stock/stock.service";
 import { type ImageStore, imageStoreFromEnv, LocalImageStore } from "./storage/images";
+import { pharmaciesRouter } from "./pharmacies/pharmacies.routes";
+import { PharmacyService } from "./pharmacies/pharmacies.service";
 
 // the tests pass these; the real server takes them from .env
 export interface AppOptions {
@@ -64,6 +66,7 @@ export function createApp(pool: Pool, options: AppOptions = {}) {
   const signedIn = requirePharmacist(pool, secret);
   app.use(authRouter(pool, secret, signedIn, licences));
   app.use(stockRouter(new StockService(pool), signedIn));
+  app.use(pharmaciesRouter(new PharmacyService(pool), signedIn));
 
   app.use((req) => {
     throw new ApiError(404, "not_found", `No route for ${req.method} ${req.path}`);
